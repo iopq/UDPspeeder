@@ -77,7 +77,7 @@ void fec_decode_manager_t::track_seq(u32_t seq)
         seq_highest = seq;
 
         mylog(log_warn,
-              "[dec][seq_rebase] old=%08x new=%08x delta=%d discarded_pending=%zu discarded_lost_history=%zu\\n",
+              "[dec][seq_rebase] old=%08x new=%08x delta=%d discarded_pending=%zu discarded_lost_history=%zu\n",
               (u32_t)(seq - (u32_t)delta),
               seq,
               delta,
