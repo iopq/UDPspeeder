@@ -383,6 +383,24 @@ struct fec_group_t {
     // int data_counter=0;
     map<int, int> group_mp;
 };
+struct fec_decode_input_stats_t {
+    u64_t calls = 0;
+    u64_t accepted = 0;
+    u64_t short_header = 0;
+    u64_t bad_payload_length = 0;
+    u64_t type1_short_payload = 0;
+    u64_t type1_inner_length = 0;
+    u64_t type0_zero_data = 0;
+    u64_t invalid_fec_parameters = 0;
+    u64_t anti_replay = 0;
+    u64_t already_decoded = 0;
+    u64_t duplicate_index = 0;
+    u64_t type_mismatch = 0;
+    u64_t metadata_mismatch = 0;
+    u64_t buffer_collision = 0;
+    u64_t post_accept_failure = 0;
+};
+
 class fec_decode_manager_t : not_copy_able_t {
 // Missing FEC group tracking
     int seq_initialized;
@@ -395,6 +413,8 @@ class fec_decode_manager_t : not_copy_able_t {
     static const u32_t seq_lost_history_window = 4096;
     set<u32_t> seq_declared_lost;
     u64_t late_group_count;
+    fec_decode_input_stats_t input_stats;
+    u64_t input_stats_last_ms;
     void track_seq(u32_t seq);
 
     anti_replay_t anti_replay;
@@ -434,6 +454,8 @@ class fec_decode_manager_t : not_copy_able_t {
         anti_replay.clear();
         seq_declared_lost.clear();
         late_group_count = 0;
+        input_stats = fec_decode_input_stats_t();
+        input_stats_last_ms = 0;
         accepted_shard_count = 0;
         seq_initialized = 0;
         seq_highest = 0;
