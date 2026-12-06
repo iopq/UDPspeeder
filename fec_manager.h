@@ -186,9 +186,17 @@ extern fec_parameter_t g_fec_par;
 const int anti_replay_timeout = 120 * 1000;  // 120s
 
 struct anti_replay_t {
+    enum invalid_reason_t {
+        invalid_reason_unknown = 0,
+        invalid_reason_completed = 1,
+        invalid_reason_evicted = 2,
+        invalid_reason_decode_error = 3
+    };
+
     struct info_t {
         my_time_t my_time;
         int index;
+        int reason;
     };
 
     u64_t replay_buffer[anti_replay_buff_size];
@@ -204,7 +212,7 @@ struct anti_replay_t {
         index = 0;
         return 0;
     }
-    void set_invalid(u32_t seq) {
+    void set_invalid(u32_t seq, int reason) {
         if (is_valid(seq) == 0) {
             mylog(log_trace, "seq %u exist\n", seq);
             // assert(mp.find(seq)!=mp.end());
@@ -219,18 +227,21 @@ struct anti_replay_t {
         assert(mp.find(seq) == mp.end());
         mp[seq].my_time = get_current_time();
         mp[seq].index = index;
+        mp[seq].reason = reason;
         index++;
         if (index == int(anti_replay_buff_size)) index = 0;
     }
-    int is_valid(u32_t seq) {
-        if (mp.find(seq) == mp.end()) return 1;
+    int is_valid(u32_t seq, int *reason = 0) {
+        auto it = mp.find(seq);
+        if (it == mp.end()) return 1;
 
-        if (get_current_time() - mp[seq].my_time > anti_replay_timeout) {
-            replay_buffer[mp[seq].index] = u64_t(i64_t(-1));
-            mp.erase(seq);
+        if (get_current_time() - it->second.my_time > anti_replay_timeout) {
+            replay_buffer[it->second.index] = u64_t(i64_t(-1));
+            mp.erase(it);
             return 1;
         }
 
+        if (reason != 0) *reason = it->second.reason;
         return 0;
     }
 };
@@ -393,6 +404,10 @@ struct fec_decode_input_stats_t {
     u64_t type0_zero_data = 0;
     u64_t invalid_fec_parameters = 0;
     u64_t anti_replay = 0;
+    u64_t anti_replay_completed = 0;
+    u64_t anti_replay_evicted = 0;
+    u64_t anti_replay_decode_error = 0;
+    u64_t anti_replay_unknown = 0;
     u64_t already_decoded = 0;
     u64_t duplicate_index = 0;
     u64_t type_mismatch = 0;
