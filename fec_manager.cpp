@@ -63,6 +63,29 @@ void fec_decode_manager_t::track_seq(u32_t seq)
     int32_t delta = (int32_t)(seq - seq_highest);
     u64_t newly_late = 0;
 
+    // The encoder chooses a new random starting sequence when it restarts.
+    // A large discontinuity therefore cannot safely be interpreted as
+    // hundreds or thousands of missing FEC groups. Rebase tracking instead.
+    // Small gaps (and ordinary reordering) remain tracked as before.
+    const int32_t seq_rebase_threshold = max_fec_packet_num;
+    if (delta > seq_rebase_threshold || delta < -seq_rebase_threshold) {
+        size_t discarded_pending = seq_pending.size();
+        size_t discarded_lost_history = seq_declared_lost.size();
+
+        seq_pending.clear();
+        seq_declared_lost.clear();
+        seq_highest = seq;
+
+        mylog(log_warn,
+              "[dec][seq_rebase] old=%08x new=%08x delta=%d discarded_pending=%zu discarded_lost_history=%zu\\n",
+              (u32_t)(seq - (u32_t)delta),
+              seq,
+              delta,
+              discarded_pending,
+              discarded_lost_history);
+        return;
+    }
+
     if (delta > 0) {
         // Track at most one decoder-buffer's worth of missing groups.
         // This bounds both work and memory after a large sequence jump.
