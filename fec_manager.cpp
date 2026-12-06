@@ -63,6 +63,24 @@ void fec_decode_manager_t::track_seq(u32_t seq)
     int32_t delta = (int32_t)(seq - seq_highest);
     u64_t newly_late = 0;
 
+    // The encoder chooses a random initial sequence number on startup.
+    // A jump larger than the decoder's tracking window is therefore
+    // treated as a sender-session discontinuity, not thousands of losses.
+    // This also handles a restart that moves the sequence number backward.
+    if (delta > (int32_t)fec_buff_num || delta < -(int32_t)fec_buff_num) {
+        mylog(log_warn,
+              "[dec][seq_rebase] old=%08x new=%08x delta=%d pending=%zu reason=large_jump\n",
+              seq_highest,
+              seq,
+              delta,
+              seq_pending.size());
+
+        seq_pending.clear();
+        seq_declared_lost.clear();
+        seq_highest = seq;
+        return;
+    }
+
     if (delta > 0) {
         // Track at most one decoder-buffer's worth of missing groups.
         // This bounds both work and memory after a large sequence jump.
