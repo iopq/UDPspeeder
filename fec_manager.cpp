@@ -621,7 +621,7 @@ int fec_decode_manager_t::input(char *s, int len) {
         input_stats_last_ms = stats_now_ms;
     } else if (stats_now_ms - input_stats_last_ms >= 10000) {
         mylog(log_info,
-              "[dec][input_stats] interval_ms=%llu calls=%llu accepted=%llu short_header=%llu bad_payload_length=%llu type1_short_payload=%llu type1_inner_length=%llu type0_zero_data=%llu invalid_fec_parameters=%llu anti_replay=%llu replay_completed=%llu replay_evicted=%llu replay_decode_error=%llu replay_unknown=%llu already_decoded=%llu duplicate_index=%llu type_mismatch=%llu metadata_mismatch=%llu buffer_collision=%llu post_accept_failure=%llu\\n",
+              "[dec][input_stats] interval_ms=%llu calls=%llu accepted=%llu short_header=%llu bad_payload_length=%llu type1_short_payload=%llu type1_inner_length=%llu type0_zero_data=%llu invalid_fec_parameters=%llu anti_replay=%llu replay_completed=%llu replay_evicted=%llu replay_decode_error=%llu replay_unknown=%llu already_decoded=%llu duplicate_index=%llu type_mismatch=%llu metadata_mismatch=%llu buffer_collision=%llu post_accept_failure=%llu\n",
               (unsigned long long)(stats_now_ms - input_stats_last_ms),
               (unsigned long long)input_stats.calls,
               (unsigned long long)input_stats.accepted,
