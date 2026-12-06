@@ -621,7 +621,7 @@ int fec_decode_manager_t::input(char *s, int len) {
         input_stats_last_ms = stats_now_ms;
     } else if (stats_now_ms - input_stats_last_ms >= 10000) {
         mylog(log_info,
-              "[dec][input_stats] interval_ms=%llu calls=%llu accepted=%llu short_header=%llu bad_payload_length=%llu type1_short_payload=%llu type1_inner_length=%llu type0_zero_data=%llu invalid_fec_parameters=%llu anti_replay=%llu already_decoded=%llu duplicate_index=%llu type_mismatch=%llu metadata_mismatch=%llu buffer_collision=%llu post_accept_failure=%llu\\n",
+              "[dec][input_stats] interval_ms=%llu calls=%llu accepted=%llu short_header=%llu bad_payload_length=%llu type1_short_payload=%llu type1_inner_length=%llu type0_zero_data=%llu invalid_fec_parameters=%llu anti_replay=%llu replay_completed=%llu replay_evicted=%llu replay_decode_error=%llu replay_unknown=%llu already_decoded=%llu duplicate_index=%llu type_mismatch=%llu metadata_mismatch=%llu buffer_collision=%llu post_accept_failure=%llu\\n",
               (unsigned long long)(stats_now_ms - input_stats_last_ms),
               (unsigned long long)input_stats.calls,
               (unsigned long long)input_stats.accepted,
@@ -632,6 +632,10 @@ int fec_decode_manager_t::input(char *s, int len) {
               (unsigned long long)input_stats.type0_zero_data,
               (unsigned long long)input_stats.invalid_fec_parameters,
               (unsigned long long)input_stats.anti_replay,
+              (unsigned long long)input_stats.anti_replay_completed,
+              (unsigned long long)input_stats.anti_replay_evicted,
+              (unsigned long long)input_stats.anti_replay_decode_error,
+              (unsigned long long)input_stats.anti_replay_unknown,
               (unsigned long long)input_stats.already_decoded,
               (unsigned long long)input_stats.duplicate_index,
               (unsigned long long)input_stats.type_mismatch,
@@ -692,9 +696,24 @@ int fec_decode_manager_t::input(char *s, int len) {
         mylog(log_warn, "data_num+redundant_num>=max_fec_packet_num\n");
         return -1;
     }
-    if (!anti_replay.is_valid(seq)) {
+    int replay_reason = anti_replay_t::invalid_reason_unknown;
+    if (!anti_replay.is_valid(seq, &replay_reason)) {
         input_stats.anti_replay++;
-        mylog(log_trace, "!anti_replay.is_valid(seq) ,seq =%u\n", seq);
+        switch (replay_reason) {
+            case anti_replay_t::invalid_reason_completed:
+                input_stats.anti_replay_completed++;
+                break;
+            case anti_replay_t::invalid_reason_evicted:
+                input_stats.anti_replay_evicted++;
+                break;
+            case anti_replay_t::invalid_reason_decode_error:
+                input_stats.anti_replay_decode_error++;
+                break;
+            default:
+                input_stats.anti_replay_unknown++;
+                break;
+        }
+        mylog(log_trace, "!anti_replay.is_valid(seq) ,seq =%u reason=%d\\n", seq, replay_reason);
         return 0;
     }
 // Sequence tracking happens after the shard is stored.
@@ -740,7 +759,7 @@ int fec_decode_manager_t::input(char *s, int len) {
 
     if (fec_data[index].used != 0) {
         u32_t tmp_seq = fec_data[index].seq;
-        anti_replay.set_invalid(tmp_seq);
+        anti_replay.set_invalid(tmp_seq, anti_replay_t::invalid_reason_evicted);
 
         auto tmp_it = mp.find(tmp_seq);
         if (tmp_it != mp.end()) {
@@ -795,7 +814,7 @@ if (cnt < x) {
         if ((int)inner_mp.size() > data_num) {
             input_stats.post_accept_failure++;
             mylog(log_warn, "inner_mp.size()>data_num\n");
-            anti_replay.set_invalid(seq);
+            anti_replay.set_invalid(seq, anti_replay_t::invalid_reason_decode_error);
             goto end;
         }
         if ((int)inner_mp.size() == data_num)
@@ -804,7 +823,7 @@ if (cnt < x) {
         if (mp[seq].data_num != -1) {
             if ((int)inner_mp.size() > mp[seq].data_num + 1) {
                 mylog(log_warn, "inner_mp.size()>data_num+1\n");
-                anti_replay.set_invalid(seq);
+                anti_replay.set_invalid(seq, anti_replay_t::invalid_reason_decode_error);
                 goto end;
             }
             if ((int)inner_mp.size() >= mp[seq].data_num) {
@@ -846,12 +865,12 @@ if (cnt < x) {
                 input_stats.post_accept_failure++;
                 mylog(log_warn, "blob_decode failed\n");
                 // ready_for_output=0;
-                anti_replay.set_invalid(seq);
+                anti_replay.set_invalid(seq, anti_replay_t::invalid_reason_decode_error);
                 goto end;
             }
             assert(ready_for_output == 0);
             ready_for_output = 1;
-            anti_replay.set_invalid(seq);
+            anti_replay.set_invalid(seq, anti_replay_t::invalid_reason_completed);
         } else  // type==1
         {
             int max_len = -1;
@@ -892,7 +911,7 @@ if (cnt < x) {
                 // ready_for_output=0;
                 input_stats.post_accept_failure++;
                 mylog(log_warn, "data_check_ok==0\n");
-                anti_replay.set_invalid(seq);
+                anti_replay.set_invalid(seq, anti_replay_t::invalid_reason_decode_error);
                 goto end;
             }
             for (auto it = inner_mp.begin(); it != inner_mp.end(); it++) {
@@ -956,7 +975,9 @@ if (cnt < x) {
                 input_stats.post_accept_failure++;
                 ready_for_output = 0;
             }
-            anti_replay.set_invalid(seq);
+            anti_replay.set_invalid(seq, fec_result_ok
+                ? anti_replay_t::invalid_reason_completed
+                : anti_replay_t::invalid_reason_decode_error);
         }   // end of type==1
     } else  // not about_to_fec
     {
