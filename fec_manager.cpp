@@ -52,6 +52,105 @@ int blob_encode_t::get_shard_len(int n, int next_packet_len) {
     return round_up_div(current_len + (int)sizeof(u16_t) + next_packet_len, n);
 }
 
+void fec_decode_manager_t::track_seq(u32_t seq)
+{
+    if (!seq_initialized) {
+        seq_initialized = 1;
+        seq_highest = seq;
+        seq_seen.insert(seq);
+        return;
+    }
+
+    int32_t delta = (int32_t)(seq - seq_highest);
+    u64_t newly_late = 0;
+
+    if (delta > 0) {
+        // Remember every sequence skipped by the forward jump.
+        // Its timeout starts now and is measured in accepted shards.
+        for (u32_t i = 1; i < (u32_t)delta; i++) {
+            u32_t missing_seq = seq_highest + i;
+
+            if (seq_seen.find(missing_seq) == seq_seen.end()) {
+                seq_pending.emplace(missing_seq, accepted_shard_count);
+            }
+        }
+
+        seq_highest = seq;
+    } else if (delta < 0) {
+        // This sequence arrived after we had moved past it.
+        auto lost_it = seq_declared_lost.find(seq);
+
+        if (lost_it != seq_declared_lost.end()) {
+            seq_declared_lost.erase(lost_it);
+
+            late_group_count++;
+            newly_late++;
+
+            mylog(log_warn,
+                  "[dec][late_group] seq=%08x total_late=%llu total_lost=%llu\n",
+                  seq,
+                  (unsigned long long)late_group_count,
+                  (unsigned long long)lost_group_count);
+        } else {
+            // It arrived before its shard-count timeout.
+            seq_pending.erase(seq);
+        }
+    }
+
+    // Record that at least one shard for this sequence was received.
+    // Such groups are handled by the decoder's actual ring-buffer eviction.
+    seq_seen.insert(seq);
+
+    // Expire only completely missing groups, after one full decoder
+    // buffer's worth of subsequently accepted shards.
+    for (auto it = seq_pending.begin(); it != seq_pending.end();) {
+        u32_t missing_seq = it->first;
+        u64_t first_seen_shard = it->second;
+
+        if (accepted_shard_count - first_seen_shard >= (u64_t)fec_buff_num) {
+            if (seq_seen.find(missing_seq) == seq_seen.end()) {
+                lost_group_count++;
+                seq_declared_lost.insert(missing_seq);
+
+                mylog(log_info,
+                      "[dec][lost_group] seq=%08x reason=buffer total=%llu\n",
+                      missing_seq,
+                      (unsigned long long)lost_group_count);
+            }
+
+            it = seq_pending.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // Bound the received-sequence and declared-lost histories.
+    for (auto it = seq_seen.begin(); it != seq_seen.end();) {
+        if ((u32_t)(seq_highest - *it) >= seq_lost_history_window) {
+            it = seq_seen.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto it = seq_declared_lost.begin();
+         it != seq_declared_lost.end();) {
+        if ((u32_t)(seq_highest - *it) >= seq_lost_history_window) {
+            it = seq_declared_lost.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (newly_late > 0) {
+        mylog(log_warn,
+              "[dec][late_groups] newly=%llu total_late=%llu total_lost=%llu\n",
+              (unsigned long long)newly_late,
+              (unsigned long long)late_group_count,
+              (unsigned long long)lost_group_count);
+    }
+}
+
 int blob_encode_t::input(char *s, int len) {
     assert(current_len + len + sizeof(u16_t) + 100 < sizeof(input_buf));
     assert(len <= 65535 && len >= 0);
@@ -514,7 +613,7 @@ int fec_decode_manager_t::input(char *s, int len) {
         mylog(log_trace, "!anti_replay.is_valid(seq) ,seq =%u\n", seq);
         return 0;
     }
-
+// Sequence tracking happens after the shard is stored.
     if (mp[seq].fec_done != 0) {
         mylog(log_debug, "fec already done, ignore, seq=%u\n", seq);
         return -1;
@@ -560,13 +659,19 @@ int fec_decode_manager_t::input(char *s, int len) {
             int x = tmp_it->second.data_num;
             int y = tmp_it->second.redundant_num;
             int cnt = tmp_it->second.group_mp.size();
+if (cnt < x) {
+    if (true) {
+        mylog(log_info,
+              "[dec][failed]seq=%08x type=%d x=%d y=%d cnt=%d indices=",
+              tmp_seq, tmp_it->second.type, x, y, cnt);
 
-            if (cnt < x) {
-                if (debug_fec_dec)
-                    mylog(log_debug, "[dec][failed]seq=%08x x=%d y=%d cnt=%d\n", tmp_seq, x, y, cnt);
-                else
-                    mylog(log_trace, "[dec][failed]seq=%08x x=%d y=%d cnt=%d\n", tmp_seq, x, y, cnt);
-            }
+        for (auto it = tmp_it->second.group_mp.begin();
+             it != tmp_it->second.group_mp.end(); ++it) {
+            log_bare(log_info, "%d ", it->first);
+        }
+        log_bare(log_info, "\n");
+    }
+}
             mp.erase(tmp_it);
         }
         if (tmp_seq == seq) {
@@ -586,6 +691,10 @@ int fec_decode_manager_t::input(char *s, int len) {
     assert(len + 100 < buf_len);
     memcpy(fec_data[index].buf, s + tmp_idx, len);
     mp[seq].group_mp[inner_index] = index;
+
+    // Count this accepted shard against the decoder's actual buffer window.
+    accepted_shard_count++;
+    track_seq(seq);
     // index++ at end of function
 
     map<int, int> &inner_mp = mp[seq].group_mp;
