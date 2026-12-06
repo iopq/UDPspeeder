@@ -822,6 +822,7 @@ if (cnt < x) {
     } else {
         if (mp[seq].data_num != -1) {
             if ((int)inner_mp.size() > mp[seq].data_num + 1) {
+                input_stats.post_accept_failure++;
                 mylog(log_warn, "inner_mp.size()>data_num+1\n");
                 anti_replay.set_invalid(seq, anti_replay_t::invalid_reason_decode_error);
                 goto end;
