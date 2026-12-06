@@ -57,7 +57,6 @@ void fec_decode_manager_t::track_seq(u32_t seq)
     if (!seq_initialized) {
         seq_initialized = 1;
         seq_highest = seq;
-        seq_seen.insert(seq);
         return;
     }
 
@@ -65,14 +64,29 @@ void fec_decode_manager_t::track_seq(u32_t seq)
     u64_t newly_late = 0;
 
     if (delta > 0) {
-        // Remember every sequence skipped by the forward jump.
-        // Its timeout starts now and is measured in accepted shards.
-        for (u32_t i = 1; i < (u32_t)delta; i++) {
-            u32_t missing_seq = seq_highest + i;
+        // Track at most one decoder-buffer's worth of missing groups.
+        // This bounds both work and memory after a large sequence jump.
+        u64_t gap_count = (u64_t)(u32_t)delta - 1;
+        u64_t tracked_count = 0;
 
-            if (seq_seen.find(missing_seq) == seq_seen.end()) {
-                seq_pending.emplace(missing_seq, accepted_shard_count);
-            }
+        for (u32_t i = 1;
+             i < (u32_t)delta && seq_pending.size() < (size_t)fec_buff_num;
+             i++) {
+            u32_t missing_seq = seq_highest + i;
+            seq_pending.emplace(missing_seq, accepted_shard_count);
+            tracked_count++;
+        }
+
+        if (tracked_count < gap_count) {
+            u64_t skipped = gap_count - tracked_count;
+            untracked_missing_group_count += skipped;
+
+            mylog(log_warn,
+                  "[dec][lost_tracking_overflow] skipped=%llu total_untracked=%llu pending=%zu limit=%u\n",
+                  (unsigned long long)skipped,
+                  (unsigned long long)untracked_missing_group_count,
+                  seq_pending.size(),
+                  (unsigned int)fec_buff_num);
         }
 
         seq_highest = seq;
@@ -92,31 +106,25 @@ void fec_decode_manager_t::track_seq(u32_t seq)
                   (unsigned long long)late_group_count,
                   (unsigned long long)lost_group_count);
         } else {
-            // It arrived before its shard-count timeout.
+            // It arrived before its shard-count timeout, if it was tracked.
             seq_pending.erase(seq);
         }
     }
 
-    // Record that at least one shard for this sequence was received.
-    // Such groups are handled by the decoder's actual ring-buffer eviction.
-    seq_seen.insert(seq);
-
-    // Expire only completely missing groups, after one full decoder
-    // buffer's worth of subsequently accepted shards.
+    // Expire completely missing groups after one full decoder buffer's
+    // worth of subsequently accepted shards.
     for (auto it = seq_pending.begin(); it != seq_pending.end();) {
         u32_t missing_seq = it->first;
         u64_t first_seen_shard = it->second;
 
         if (accepted_shard_count - first_seen_shard >= (u64_t)fec_buff_num) {
-            if (seq_seen.find(missing_seq) == seq_seen.end()) {
-                lost_group_count++;
-                seq_declared_lost.insert(missing_seq);
+            lost_group_count++;
+            seq_declared_lost.insert(missing_seq);
 
-                mylog(log_info,
-                      "[dec][lost_group] seq=%08x reason=buffer total=%llu\n",
-                      missing_seq,
-                      (unsigned long long)lost_group_count);
-            }
+            mylog(log_info,
+                  "[dec][lost_group] seq=%08x reason=buffer total=%llu\n",
+                  missing_seq,
+                  (unsigned long long)lost_group_count);
 
             it = seq_pending.erase(it);
         } else {
@@ -124,15 +132,7 @@ void fec_decode_manager_t::track_seq(u32_t seq)
         }
     }
 
-    // Bound the received-sequence and declared-lost histories.
-    for (auto it = seq_seen.begin(); it != seq_seen.end();) {
-        if ((u32_t)(seq_highest - *it) >= seq_lost_history_window) {
-            it = seq_seen.erase(it);
-        } else {
-            ++it;
-        }
-    }
-
+    // Keep only a bounded history for recognizing late arrivals.
     for (auto it = seq_declared_lost.begin();
          it != seq_declared_lost.end();) {
         if ((u32_t)(seq_highest - *it) >= seq_lost_history_window) {
