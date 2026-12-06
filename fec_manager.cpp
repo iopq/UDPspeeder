@@ -54,9 +54,36 @@ int blob_encode_t::get_shard_len(int n, int next_packet_len) {
 
 void fec_decode_manager_t::track_seq(u32_t seq)
 {
+    const u64_t now_ms = get_current_time();
+
     if (!seq_initialized) {
         seq_initialized = 1;
         seq_highest = seq;
+        seq_last_seen_ms = now_ms;
+        return;
+    }
+
+    // Do not infer missing groups across an idle period. In particular, a
+    // client restart can leave the decoder alive while the encoder starts a
+    // new sequence space. The first shard after the idle period establishes
+    // a fresh baseline instead of aging hundreds of old sequence IDs out.
+    const u64_t idle_ms = now_ms - seq_last_seen_ms;
+    seq_last_seen_ms = now_ms;
+    const u64_t seq_idle_reset_ms = 2000;
+    if (idle_ms >= seq_idle_reset_ms) {
+        size_t discarded_pending = seq_pending.size();
+        size_t discarded_lost_history = seq_declared_lost.size();
+
+        seq_pending.clear();
+        seq_declared_lost.clear();
+        seq_highest = seq;
+
+        mylog(log_warn,
+              "[dec][seq_rebase] reason=idle idle_ms=%llu new=%08x discarded_pending=%zu discarded_lost_history=%zu\n",
+              (unsigned long long)idle_ms,
+              seq,
+              discarded_pending,
+              discarded_lost_history);
         return;
     }
 
