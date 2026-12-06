@@ -388,9 +388,9 @@ class fec_decode_manager_t : not_copy_able_t {
     int seq_initialized;
     u32_t seq_highest;
     map<u32_t, u64_t> seq_pending;
-    set<u32_t> seq_seen;
     u64_t accepted_shard_count;
     u64_t lost_group_count;
+    u64_t untracked_missing_group_count;
     static const u32_t seq_lost_history_window = 4096;
     set<u32_t> seq_declared_lost;
     u64_t late_group_count;
@@ -432,13 +432,13 @@ class fec_decode_manager_t : not_copy_able_t {
     int clear() {
         anti_replay.clear();
         seq_declared_lost.clear();
-        seq_seen.clear();
         late_group_count = 0;
         accepted_shard_count = 0;
         seq_initialized = 0;
         seq_highest = 0;
         seq_pending.clear();
         lost_group_count = 0;
+        untracked_missing_group_count = 0;
 
     mp.clear();
     mp.rehash(fec_buff_num * 3);
