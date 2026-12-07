@@ -620,7 +620,7 @@ int fec_decode_manager_t::input(char *s, int len) {
     if (input_stats_last_ms == 0) {
         input_stats_last_ms = stats_now_ms;
     } else if (stats_now_ms - input_stats_last_ms >= 10000) {
-        mylog(log_info,
+        mylog(log_trace,
               "[dec][input_stats] interval_ms=%llu calls=%llu accepted=%llu short_header=%llu bad_payload_length=%llu type1_short_payload=%llu type1_inner_length=%llu type0_zero_data=%llu invalid_fec_parameters=%llu anti_replay=%llu replay_completed=%llu replay_evicted=%llu replay_decode_error=%llu replay_unknown=%llu already_decoded=%llu duplicate_index=%llu type_mismatch=%llu metadata_mismatch=%llu buffer_collision=%llu post_accept_failure=%llu\n",
               (unsigned long long)(stats_now_ms - input_stats_last_ms),
               (unsigned long long)input_stats.calls,
@@ -766,18 +766,11 @@ int fec_decode_manager_t::input(char *s, int len) {
             int x = tmp_it->second.data_num;
             int y = tmp_it->second.redundant_num;
             int cnt = tmp_it->second.group_mp.size();
-if (cnt < x) {
-    if (true) {
-        mylog(log_info,
-              "[dec][failed]seq=%08x type=%d x=%d y=%d cnt=%d indices=",
-              tmp_seq, tmp_it->second.type, x, y, cnt);
-
-        for (auto it = tmp_it->second.group_mp.begin();
-             it != tmp_it->second.group_mp.end(); ++it) {
-            log_bare(log_info, "%d ", it->first);
-        }
-        log_bare(log_info, "\n");
-    }
+if (cnt == 1 && x > 1) {
+    const int shard_index = tmp_it->second.group_mp.begin()->first;
+    mylog(log_info,
+          "[dec][single_shard]seq=%08x type=%d x=%d y=%d shard=%d\n",
+          tmp_seq, tmp_it->second.type, x, y, shard_index);
 }
             mp.erase(tmp_it);
         }
