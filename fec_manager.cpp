@@ -20,7 +20,7 @@
 
 fec_parameter_t g_fec_par;
 
-int debug_fec_enc = 1;
+int debug_fec_enc = 0;
 int debug_fec_dec = 0;
 // int dynamic_update_fec=1;
 
@@ -601,7 +601,6 @@ int fec_encode_manager_t::output(int &n, char **&s_arr, int *&len) {
         len = 0;
         s_arr = 0;
     } else {
-        mylog(log_debug, "[enc][output] seq=%08x shards=%d\\n", seq - 1, output_n);
         n = output_n;
         len = output_len;
         s_arr = output_buf;
