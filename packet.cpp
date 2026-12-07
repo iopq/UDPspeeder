@@ -165,7 +165,7 @@ int send_fd(int fd, char *buf, int len, int flags) {
 }
 
 // Aggregated client-to-peer FEC send accounting. Header is read before cook().
-static void fec_send_account(const char *data, int len, int send_result) {
+static void fec_send_account(char *data, int len, int send_result) {
     static u64_t attempts = 0, successes = 0, bytes = 0, errors = 0, non_fec = 0;
     static u64_t indices[256] = {0};
     static u32_t first_seq = 0, last_seq = 0;
@@ -186,8 +186,10 @@ static void fec_send_account(const char *data, int len, int send_result) {
         } else {
             if (attempts == 0) first_seq = seq;
             last_seq = seq;
-            last_x = x;
-            last_y = y;
+            if (x != 0 && y != 0) {
+                last_x = x;
+                last_y = y;
+            }
             attempts++;
             if (send_result >= 0) {
                 successes++;
@@ -228,6 +230,8 @@ static void fec_send_account(const char *data, int len, int send_result) {
 
 int my_send(const dest_t &dest, char *data, int len) {
     bool track_fec_send = dest.type == type_fd64 && len >= 8;
+    char fec_header[8];
+    if (track_fec_send) memcpy(fec_header, data, sizeof(fec_header));
     if (dest.cook) {
         do_cook(data, len);
     }
