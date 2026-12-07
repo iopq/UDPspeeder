@@ -797,6 +797,10 @@ if (cnt < x) {
     assert(len + 100 < buf_len);
     memcpy(fec_data[index].buf, s + tmp_idx, len);
     mp[seq].group_mp[inner_index] = index;
+    mylog(log_trace,
+          "[dec][recv_shard] seq=%08x type=%d header_x=%d header_y=%d shard=%d group_count=%zu\\n",
+          seq, type, data_num, redundant_num, inner_index,
+          mp[seq].group_mp.size());
 
     // Count this accepted shard against the decoder's actual buffer window.
     accepted_shard_count++;
