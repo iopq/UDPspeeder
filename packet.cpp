@@ -10,6 +10,7 @@
 #include "packet.h"
 #include "misc.h"
 #include "crc32/Crc32.h"
+#include <time.h>
 
 int iv_min = 4;
 int iv_max = 32;  //< 256;
@@ -163,7 +164,64 @@ int send_fd(int fd, char *buf, int len, int flags) {
     return send(fd, buf, len, flags);
 }
 
+// Compact client-to-peer FEC send accounting. The FEC header is captured
+// before do_cook() adds the outer checksum/obfuscation.
+static void fec_send_account(const char *data, int len, int send_result) {
+    static u64_t packets = 0, bytes = 0, errors = 0, non_fec = 0;
+    static u64_t indices[32] = {0};
+    static u32_t first_seq = 0, last_seq = 0;
+    static time_t report_at = 0;
+    time_t now = time(NULL);
+
+    if (len < 8) {
+        non_fec++;
+    } else {
+        u32_t seq = read_u32(data);
+        unsigned int type = (unsigned char)data[4];
+        unsigned int index = (unsigned char)data[7];
+        if (type > 1 || index >= 32) {
+            non_fec++;
+        } else {
+            if (packets == 0) first_seq = seq;
+            last_seq = seq;
+            packets++;
+            if (send_result >= 0) {
+                bytes += (u64_t)send_result;
+                indices[index]++;
+            } else {
+                errors++;
+            }
+        }
+    }
+
+    if (report_at == 0) report_at = now;
+    if (now - report_at >= 10) {
+        mylog(log_info,
+              "[enc][send_stats] interval=%ld packets=%llu bytes=%llu errors=%llu non_fec=%llu seq=%08x-%08x idx0=%llu idx1=%llu idx2=%llu idx3=%llu idx4=%llu idx5=%llu idx6=%llu idx7=%llu\\n",
+              (long)(now - report_at), (unsigned long long)packets,
+              (unsigned long long)bytes, (unsigned long long)errors,
+              (unsigned long long)non_fec, first_seq, last_seq,
+              (unsigned long long)indices[0], (unsigned long long)indices[1],
+              (unsigned long long)indices[2], (unsigned long long)indices[3],
+              (unsigned long long)indices[4], (unsigned long long)indices[5],
+              (unsigned long long)indices[6], (unsigned long long)indices[7]);
+        packets = bytes = errors = non_fec = 0;
+        memset(indices, 0, sizeof(indices));
+        first_seq = last_seq = 0;
+        report_at = now;
+    }
+}
+
 int my_send(const dest_t &dest, char *data, int len) {
+    u32_t fec_seq = 0;
+    unsigned char fec_type = 255, fec_index = 255;
+    bool track_fec_send = dest.type == type_fd64 && len >= 8;
+    if (track_fec_send) {
+        fec_seq = read_u32(data);
+        fec_type = (unsigned char)data[4];
+        fec_index = (unsigned char)data[7];
+        track_fec_send = fec_type <= 1 && fec_index < 32;
+    }
     if (dest.cook) {
         do_cook(data, len);
     }
@@ -190,8 +248,17 @@ int my_send(const dest_t &dest, char *data, int len) {
         case type_fd64: {
             if (!fd_manager.exist(dest.inner.fd64)) return -1;
             int fd = fd_manager.to_fd(dest.inner.fd64);
-
-            return send_fd(fd, data, len, 0);
+            int result = send_fd(fd, data, len, 0);
+            if (track_fec_send) {
+                // Temporarily restore the header bytes only for accounting.
+                char header[8];
+                memcpy(header, data, sizeof(header));
+                write_u32(header, fec_seq);
+                header[4] = (char)fec_type;
+                header[7] = (char)fec_index;
+                fec_send_account(header, len, result);
+            }
+            return result;
             break;
         }
         /*
