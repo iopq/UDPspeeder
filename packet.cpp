@@ -175,7 +175,7 @@ static void fec_send_account(char *data, int len, int send_result) {
 
     if (len >= 8) {
         mylog(log_trace,
-              "[enc][send_shard] seq=%08x type=%u header_x=%u header_y=%u shard=%u len=%d send_result=%d\\n",
+              "[enc][send_shard] seq=%08x type=%u header_x=%u header_y=%u shard=%u len=%d send_result=%d\n",
               read_u32(data), (unsigned char)data[4],
               (unsigned char)data[5], (unsigned char)data[6],
               (unsigned char)data[7], len, send_result);
