@@ -766,11 +766,23 @@ int fec_decode_manager_t::input(char *s, int len) {
             int x = tmp_it->second.data_num;
             int y = tmp_it->second.redundant_num;
             int cnt = tmp_it->second.group_mp.size();
-if (cnt == 1 && x > 1) {
-    const int shard_index = tmp_it->second.group_mp.begin()->first;
+if (cnt < x) {
     mylog(log_info,
-          "[dec][single_shard]seq=%08x type=%d x=%d y=%d shard=%d\n",
-          tmp_seq, tmp_it->second.type, x, y, shard_index);
+          "[dec][failed]seq=%08x type=%d x=%d y=%d cnt=%d indices=",
+          tmp_seq, tmp_it->second.type, x, y, cnt);
+
+    for (auto it = tmp_it->second.group_mp.begin();
+         it != tmp_it->second.group_mp.end(); ++it) {
+        log_bare(log_info, "%d ", it->first);
+    }
+    log_bare(log_info, "\\n");
+
+    if (cnt == 1) {
+        const int shard_index = tmp_it->second.group_mp.begin()->first;
+        mylog(log_info,
+              "[dec][single_shard]seq=%08x type=%d x=%d y=%d shard=%d\\n",
+              tmp_seq, tmp_it->second.type, x, y, shard_index);
+    }
 }
             mp.erase(tmp_it);
         }
