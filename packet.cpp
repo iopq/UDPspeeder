@@ -167,7 +167,7 @@ int send_fd(int fd, char *buf, int len, int flags) {
 // Aggregated client-to-peer FEC send accounting. Header is read before cook().
 static void fec_send_account(const char *data, int len, int send_result) {
     static u64_t attempts = 0, successes = 0, bytes = 0, errors = 0, non_fec = 0;
-    static u64_t indices[max_fec_packet_num] = {0};
+    static u64_t indices[256] = {0};
     static u32_t first_seq = 0, last_seq = 0;
     static unsigned int last_x = 0, last_y = 0;
     static time_t report_at = 0;
@@ -181,7 +181,7 @@ static void fec_send_account(const char *data, int len, int send_result) {
         unsigned int x = (unsigned char)data[5];
         unsigned int y = (unsigned char)data[6];
         unsigned int index = (unsigned char)data[7];
-        if (type > 1 || index >= max_fec_packet_num) {
+        if (type > 1 || index >= 256) {
             non_fec++;
         } else {
             if (attempts == 0) first_seq = seq;
@@ -204,7 +204,7 @@ static void fec_send_account(const char *data, int len, int send_result) {
         char histogram[4096];
         size_t used = 0;
         histogram[0] = '\0';
-        for (int i = 0; i < max_fec_packet_num; i++) {
+        for (int i = 0; i < 256; i++) {
             if (indices[i] == 0) continue;
             int n = snprintf(histogram + used, sizeof(histogram) - used,
                              "%s%d:%llu", used ? "," : "", i,
