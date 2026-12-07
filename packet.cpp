@@ -164,12 +164,12 @@ int send_fd(int fd, char *buf, int len, int flags) {
     return send(fd, buf, len, flags);
 }
 
-// Compact client-to-peer FEC send accounting. The FEC header is captured
-// before do_cook() adds the outer checksum/obfuscation.
+// Aggregated client-to-peer FEC send accounting. Header is read before cook().
 static void fec_send_account(const char *data, int len, int send_result) {
-    static u64_t packets = 0, bytes = 0, errors = 0, non_fec = 0;
-    static u64_t indices[32] = {0};
+    static u64_t attempts = 0, successes = 0, bytes = 0, errors = 0, non_fec = 0;
+    static u64_t indices[max_fec_packet_num] = {0};
     static u32_t first_seq = 0, last_seq = 0;
+    static unsigned int last_x = 0, last_y = 0;
     static time_t report_at = 0;
     time_t now = time(NULL);
 
@@ -178,14 +178,19 @@ static void fec_send_account(const char *data, int len, int send_result) {
     } else {
         u32_t seq = read_u32(data);
         unsigned int type = (unsigned char)data[4];
+        unsigned int x = (unsigned char)data[5];
+        unsigned int y = (unsigned char)data[6];
         unsigned int index = (unsigned char)data[7];
-        if (type > 1 || index >= 32) {
+        if (type > 1 || index >= max_fec_packet_num) {
             non_fec++;
         } else {
-            if (packets == 0) first_seq = seq;
+            if (attempts == 0) first_seq = seq;
             last_seq = seq;
-            packets++;
+            last_x = x;
+            last_y = y;
+            attempts++;
             if (send_result >= 0) {
+                successes++;
                 bytes += (u64_t)send_result;
                 indices[index]++;
             } else {
@@ -196,32 +201,33 @@ static void fec_send_account(const char *data, int len, int send_result) {
 
     if (report_at == 0) report_at = now;
     if (now - report_at >= 10) {
+        char histogram[4096];
+        size_t used = 0;
+        histogram[0] = '\0';
+        for (int i = 0; i < max_fec_packet_num; i++) {
+            if (indices[i] == 0) continue;
+            int n = snprintf(histogram + used, sizeof(histogram) - used,
+                             "%s%d:%llu", used ? "," : "", i,
+                             (unsigned long long)indices[i]);
+            if (n < 0 || (size_t)n >= sizeof(histogram) - used) break;
+            used += (size_t)n;
+        }
         mylog(log_info,
-              "[enc][send_stats] interval=%ld packets=%llu bytes=%llu errors=%llu non_fec=%llu seq=%08x-%08x idx0=%llu idx1=%llu idx2=%llu idx3=%llu idx4=%llu idx5=%llu idx6=%llu idx7=%llu\\n",
-              (long)(now - report_at), (unsigned long long)packets,
-              (unsigned long long)bytes, (unsigned long long)errors,
-              (unsigned long long)non_fec, first_seq, last_seq,
-              (unsigned long long)indices[0], (unsigned long long)indices[1],
-              (unsigned long long)indices[2], (unsigned long long)indices[3],
-              (unsigned long long)indices[4], (unsigned long long)indices[5],
-              (unsigned long long)indices[6], (unsigned long long)indices[7]);
-        packets = bytes = errors = non_fec = 0;
+              "[enc][send_stats] interval=%ld attempts=%llu success=%llu bytes=%llu errors=%llu non_fec=%llu seq=%08x-%08x last_xy=%u:%u indices={%s}\n",
+              (long)(now - report_at), (unsigned long long)attempts,
+              (unsigned long long)successes, (unsigned long long)bytes,
+              (unsigned long long)errors, (unsigned long long)non_fec,
+              first_seq, last_seq, last_x, last_y, histogram);
+        attempts = successes = bytes = errors = non_fec = 0;
         memset(indices, 0, sizeof(indices));
         first_seq = last_seq = 0;
+        last_x = last_y = 0;
         report_at = now;
     }
 }
 
 int my_send(const dest_t &dest, char *data, int len) {
-    u32_t fec_seq = 0;
-    unsigned char fec_type = 255, fec_index = 255;
     bool track_fec_send = dest.type == type_fd64 && len >= 8;
-    if (track_fec_send) {
-        fec_seq = read_u32(data);
-        fec_type = (unsigned char)data[4];
-        fec_index = (unsigned char)data[7];
-        track_fec_send = fec_type <= 1 && fec_index < 32;
-    }
     if (dest.cook) {
         do_cook(data, len);
     }
@@ -249,15 +255,7 @@ int my_send(const dest_t &dest, char *data, int len) {
             if (!fd_manager.exist(dest.inner.fd64)) return -1;
             int fd = fd_manager.to_fd(dest.inner.fd64);
             int result = send_fd(fd, data, len, 0);
-            if (track_fec_send) {
-                // Temporarily restore the header bytes only for accounting.
-                char header[8];
-                memcpy(header, data, sizeof(header));
-                write_u32(header, fec_seq);
-                header[4] = (char)fec_type;
-                header[7] = (char)fec_index;
-                fec_send_account(header, len, result);
-            }
+            if (track_fec_send) fec_send_account(fec_header, len, result);
             return result;
             break;
         }
