@@ -173,6 +173,14 @@ static void fec_send_account(char *data, int len, int send_result) {
     static time_t report_at = 0;
     time_t now = time(NULL);
 
+    if (len >= 8) {
+        mylog(log_trace,
+              "[enc][send_shard] seq=%08x type=%u header_x=%u header_y=%u shard=%u len=%d send_result=%d\\n",
+              read_u32(data), (unsigned char)data[4],
+              (unsigned char)data[5], (unsigned char)data[6],
+              (unsigned char)data[7], len, send_result);
+    }
+
     if (len < 8) {
         non_fec++;
     } else {
@@ -214,7 +222,7 @@ static void fec_send_account(char *data, int len, int send_result) {
             if (n < 0 || (size_t)n >= sizeof(histogram) - used) break;
             used += (size_t)n;
         }
-        mylog(log_info,
+        mylog(log_trace,
               "[enc][send_stats] interval=%ld attempts=%llu success=%llu bytes=%llu errors=%llu non_fec=%llu seq=%08x-%08x last_xy=%u:%u indices={%s}\n",
               (long)(now - report_at), (unsigned long long)attempts,
               (unsigned long long)successes, (unsigned long long)bytes,
