@@ -422,7 +422,7 @@ class fec_decode_manager_t : not_copy_able_t {
     u32_t seq_highest;
     u64_t seq_last_seen_ms;
     map<u32_t, u64_t> seq_pending;
-    u64_t accepted_shard_count;
+    u32_t seq_window_count;
     u64_t lost_group_count;
     u64_t untracked_missing_group_count;
     static const u32_t seq_lost_history_window = 4096;
@@ -471,7 +471,7 @@ class fec_decode_manager_t : not_copy_able_t {
         late_group_count = 0;
         input_stats = fec_decode_input_stats_t();
         input_stats_last_ms = 0;
-        accepted_shard_count = 0;
+        seq_window_count = 0;
         seq_initialized = 0;
         seq_highest = 0;
         seq_last_seen_ms = 0;
