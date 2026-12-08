@@ -421,7 +421,6 @@ class fec_decode_manager_t : not_copy_able_t {
 // Missing FEC group tracking
     int seq_initialized;
     u32_t seq_highest;
-    u64_t seq_last_seen_ms;
     map<u32_t, u64_t> seq_pending;
     struct seq_window_entry_t {
         u64_t position;
@@ -482,7 +481,6 @@ class fec_decode_manager_t : not_copy_able_t {
         seq_window_min.clear();
         seq_initialized = 0;
         seq_highest = 0;
-        seq_last_seen_ms = 0;
         seq_pending.clear();
         lost_group_count = 0;
         untracked_missing_group_count = 0;
