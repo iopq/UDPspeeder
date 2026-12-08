@@ -778,7 +778,7 @@ if (cnt < x) {
          it != tmp_it->second.group_mp.end(); ++it) {
         log_bare(log_info, "%d ", it->first);
     }
-    log_bare(log_info, "\\n");
+    log_bare(log_info, "\n");
 }
             mp.erase(tmp_it);
         }
