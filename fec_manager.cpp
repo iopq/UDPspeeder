@@ -771,7 +771,7 @@ int fec_decode_manager_t::input(char *s, int len) {
             int cnt = tmp_it->second.group_mp.size();
 if (cnt < x) {
     mylog(log_info,
-          "[dec][failed]seq=%08x type=%d x=%d y=%d cnt=%d indices=",
+          "[dec][failed] seq=%08x type=%d x=%d y=%d cnt=%d indices=",
           tmp_seq, tmp_it->second.type, x, y, cnt);
 
     for (auto it = tmp_it->second.group_mp.begin();
