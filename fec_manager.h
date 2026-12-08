@@ -12,6 +12,7 @@
 #include "log.h"
 #include "lib/rs.h"
 #include <set>
+#include <deque>
 
 const int max_blob_packet_num = 30000;      // how many packet can be contain in a blob_t ,can be set very large
 const u32_t anti_replay_buff_size = 30000;  // can be set very large
@@ -422,7 +423,13 @@ class fec_decode_manager_t : not_copy_able_t {
     u32_t seq_highest;
     u64_t seq_last_seen_ms;
     map<u32_t, u64_t> seq_pending;
-    u32_t seq_window_count;
+    struct seq_window_entry_t {
+        u64_t position;
+        u32_t seq;
+    };
+    u64_t seq_window_position;
+    deque<seq_window_entry_t> seq_window_min;
+    void update_seq_window(u32_t seq);
     u64_t lost_group_count;
     u64_t untracked_missing_group_count;
     static const u32_t seq_lost_history_window = 4096;
@@ -471,7 +478,8 @@ class fec_decode_manager_t : not_copy_able_t {
         late_group_count = 0;
         input_stats = fec_decode_input_stats_t();
         input_stats_last_ms = 0;
-        seq_window_count = 0;
+        seq_window_position = 0;
+        seq_window_min.clear();
         seq_initialized = 0;
         seq_highest = 0;
         seq_last_seen_ms = 0;
