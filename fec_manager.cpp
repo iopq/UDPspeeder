@@ -769,10 +769,14 @@ int fec_decode_manager_t::input(char *s, int len) {
             int x = tmp_it->second.data_num;
             int y = tmp_it->second.redundant_num;
             int cnt = tmp_it->second.group_mp.size();
-if (cnt < x) {
-    mylog(log_info,
-          "[dec][failed] seq=%08x type=%d x=%d y=%d cnt=%d indices=",
-          tmp_seq, tmp_it->second.type, x, y, cnt);
+            bool only_early_data_shard_without_fec_metadata =
+                x == -1 && cnt == 1 &&
+                (tmp_it->second.group_mp.count(0) != 0 ||
+                 tmp_it->second.group_mp.count(1) != 0);
+            if (cnt < x || only_early_data_shard_without_fec_metadata) {
+                mylog(log_info,
+                      "[dec][failed] seq=%08x type=%d x=%d y=%d cnt=%d indices=",
+                      tmp_seq, tmp_it->second.type, x, y, cnt);
 
     for (auto it = tmp_it->second.group_mp.begin();
          it != tmp_it->second.group_mp.end(); ++it) {
