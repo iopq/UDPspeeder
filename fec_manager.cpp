@@ -54,8 +54,6 @@ int blob_encode_t::get_shard_len(int n, int next_packet_len) {
 
 void fec_decode_manager_t::track_seq(u32_t seq)
 {
-    const u64_t now_ms = get_current_time();
-
     // Keep a monotonic minimum queue over the same accepted-shard window as
     // fec_data. It stores only candidate minima, not a second packet buffer.
     auto reset_window = [this, seq]() {
@@ -67,31 +65,7 @@ void fec_decode_manager_t::track_seq(u32_t seq)
     if (!seq_initialized) {
         seq_initialized = 1;
         seq_highest = seq;
-        seq_last_seen_ms = now_ms;
         reset_window();
-        return;
-    }
-
-    // The first packet after an idle period establishes a fresh sequence
-    // baseline. Old-run packets are removed from the rolling minimum index.
-    const u64_t idle_ms = now_ms - seq_last_seen_ms;
-    seq_last_seen_ms = now_ms;
-    const u64_t seq_idle_reset_ms = 2000;
-    if (idle_ms >= seq_idle_reset_ms) {
-        size_t discarded_pending = seq_pending.size();
-        size_t discarded_lost_history = seq_declared_lost.size();
-
-        seq_pending.clear();
-        seq_declared_lost.clear();
-        seq_highest = seq;
-        reset_window();
-
-        mylog(log_warn,
-              "[dec][seq_rebase] reason=idle idle_ms=%llu new=%08x discarded_pending=%zu discarded_lost_history=%zu\n",
-              (unsigned long long)idle_ms,
-              seq,
-              discarded_pending,
-              discarded_lost_history);
         return;
     }
 
