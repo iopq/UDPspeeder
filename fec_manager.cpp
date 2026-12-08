@@ -60,13 +60,12 @@ void fec_decode_manager_t::track_seq(u32_t seq)
         seq_initialized = 1;
         seq_highest = seq;
         seq_last_seen_ms = now_ms;
+        seq_window_count = 1;
         return;
     }
 
-    // Do not infer missing groups across an idle period. In particular, a
-    // client restart can leave the decoder alive while the encoder starts a
-    // new sequence space. The first shard after the idle period establishes
-    // a fresh baseline instead of aging hundreds of old sequence IDs out.
+    // The first packet after an idle period establishes a fresh sequence
+    // baseline. The rolling window must not include slots from the old run.
     const u64_t idle_ms = now_ms - seq_last_seen_ms;
     seq_last_seen_ms = now_ms;
     const u64_t seq_idle_reset_ms = 2000;
@@ -77,6 +76,7 @@ void fec_decode_manager_t::track_seq(u32_t seq)
         seq_pending.clear();
         seq_declared_lost.clear();
         seq_highest = seq;
+        seq_window_count = 1;
 
         mylog(log_warn,
               "[dec][seq_rebase] reason=idle idle_ms=%llu new=%08x discarded_pending=%zu discarded_lost_history=%zu\n",
@@ -90,10 +90,8 @@ void fec_decode_manager_t::track_seq(u32_t seq)
     int32_t delta = (int32_t)(seq - seq_highest);
     u64_t newly_late = 0;
 
-    // The encoder chooses a new random starting sequence when it restarts.
-    // A large discontinuity therefore cannot safely be interpreted as
-    // hundreds or thousands of missing FEC groups. Rebase tracking instead.
-    // Small gaps (and ordinary reordering) remain tracked as before.
+    // The encoder chooses a random starting sequence when it restarts.
+    // Preserve the existing large-discontinuity rebase as a safety net.
     const int32_t seq_rebase_threshold = max_fec_packet_num;
     if (delta > seq_rebase_threshold || delta < -seq_rebase_threshold) {
         size_t discarded_pending = seq_pending.size();
@@ -102,6 +100,7 @@ void fec_decode_manager_t::track_seq(u32_t seq)
         seq_pending.clear();
         seq_declared_lost.clear();
         seq_highest = seq;
+        seq_window_count = 1;
 
         mylog(log_warn,
               "[dec][seq_rebase] old=%08x new=%08x delta=%d discarded_pending=%zu discarded_lost_history=%zu\n",
@@ -114,8 +113,9 @@ void fec_decode_manager_t::track_seq(u32_t seq)
     }
 
     if (delta > 0) {
-        // Track at most one decoder-buffer's worth of missing groups.
-        // This bounds both work and memory after a large sequence jump.
+        // Record gaps provisionally. They are only declared lost after they
+        // fall behind the oldest sequence still represented in the decode
+        // ring buffer.
         u64_t gap_count = (u64_t)(u32_t)delta - 1;
         u64_t tracked_count = 0;
 
@@ -123,7 +123,7 @@ void fec_decode_manager_t::track_seq(u32_t seq)
              i < (u32_t)delta && seq_pending.size() < (size_t)fec_buff_num;
              i++) {
             u32_t missing_seq = seq_highest + i;
-            seq_pending.emplace(missing_seq, accepted_shard_count);
+            seq_pending.emplace(missing_seq, 0);
             tracked_count++;
         }
 
@@ -141,7 +141,8 @@ void fec_decode_manager_t::track_seq(u32_t seq)
 
         seq_highest = seq;
     } else if (delta < 0) {
-        // This sequence arrived after we had moved past it.
+        // An out-of-order packet may move the oldest sequence in the live
+        // decode window backward. If it fills a tracked gap, remove it.
         auto lost_it = seq_declared_lost.find(seq);
 
         if (lost_it != seq_declared_lost.end()) {
@@ -156,18 +157,38 @@ void fec_decode_manager_t::track_seq(u32_t seq)
                   (unsigned long long)late_group_count,
                   (unsigned long long)lost_group_count);
         } else {
-            // It arrived before its shard-count timeout, if it was tracked.
             seq_pending.erase(seq);
         }
     }
 
-    // Expire completely missing groups after one full decoder buffer's
-    // worth of subsequently accepted shards.
-    for (auto it = seq_pending.begin(); it != seq_pending.end();) {
-        u32_t missing_seq = it->first;
-        u64_t first_seen_shard = it->second;
+    // fec_data is the actual decode ring. 'index' still points at the slot
+    // just stored by input(), so walk backward over the most recent accepted
+    // shards. seq_window_count is reset on idle rebase so old-run slots are
+    // excluded without allocating a second 10K sequence buffer.
+    if (seq_window_count < fec_buff_num)
+        seq_window_count++;
 
-        if (accepted_shard_count - first_seen_shard >= (u64_t)fec_buff_num) {
+    u32_t window_min_seq = seq_highest;
+    int32_t window_min_delta = 0;
+    for (u32_t i = 0; i < seq_window_count; i++) {
+        u32_t slot = (index + fec_buff_num - i) % fec_buff_num;
+        if (!fec_data[slot].used)
+            continue;
+
+        int32_t candidate_delta = (int32_t)(fec_data[slot].seq - seq_highest);
+        if (candidate_delta < window_min_delta) {
+            window_min_delta = candidate_delta;
+            window_min_seq = fec_data[slot].seq;
+        }
+    }
+
+    // A gap is confirmed only after it is older than every sequence still
+    // represented in the rolling decode buffer. Late/reordered packets that
+    // are still in the window can therefore move the boundary backward.
+    for (auto it = seq_pending.begin(); it != seq_pending.end();) {
+        int32_t distance_from_window_min = (int32_t)(it->first - window_min_seq);
+        if (distance_from_window_min < 0) {
+            u32_t missing_seq = it->first;
             lost_group_count++;
             seq_declared_lost.insert(missing_seq);
 
@@ -802,8 +823,6 @@ if (cnt < x) {
           seq, type, data_num, redundant_num, inner_index,
           mp[seq].group_mp.size());
 
-    // Count this accepted shard against the decoder's actual buffer window.
-    accepted_shard_count++;
     input_stats.accepted++;
     track_seq(seq);
     // index++ at end of function
