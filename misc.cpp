@@ -6,6 +6,7 @@
  */
 
 #include "misc.h"
+#include "log.h"
 
 char fifo_file[1000] = "";
 
@@ -292,6 +293,15 @@ int handle_command(char *s) {
             return -1;
         }
         g_fec_par.timeout = a * 1000;
+    } else if (strncmp(s, "log-level", strlen("log-level")) == 0 &&
+               (s[strlen("log-level")] == ' ' || s[strlen("log-level")] == '\\t')) {
+        char extra;
+        if (sscanf(s, "log-level %d %c", &a, &extra) != 1 || a < log_never || a >= log_end) {
+            mylog(log_warn, "invalid log level; expected log-level 0..6\\n");
+            return -1;
+        }
+        log_bare(log_info, "changing log level from %d to %d\\n", log_level, a);
+        log_level = a;
     } else {
         mylog(log_info, "unknown command\n");
     }
