@@ -141,7 +141,10 @@ echo mtu 1100 > fifo.file
 echo timeout 5 > fifo.file
 echo queue-len 100 > fifo.file
 echo mode 0 > fifo.file
+echo log-level 6 > fifo.file
 ```
+
+The `log-level` command accepts values from `0` (never) through `6` (trace), matching the `--log-level` command-line option. The change takes effect immediately without restarting UDPspeeder.
 
 
 # wiki
